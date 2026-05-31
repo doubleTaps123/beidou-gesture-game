@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>轨道手势识别小游戏</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #dff4ff;
+      font-family: "Microsoft YaHei", Arial, sans-serif;
+      overflow: hidden;
+    }
+    .stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #dff4ff;
+    }
+    #bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #dff4ff;
+    }
+    .cameraBox {
+      position: absolute;
+      border-radius: 18px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .resultBox {
+      position: absolute;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 3vw;
+      font-weight: 900;
+      color: #16a34a;
+      padding: 20px;
+    }
+    .control {
+      position: absolute;
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      align-items: center;
+      background: rgba(255,255,255,0.86);
+      border-radius: 999px;
+      padding: 10px 16px;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.12);
+    }
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 9px 16px;
+      font-size: 15px;
+      cursor: pointer;
+      background: #2563eb;
+      color: white;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .info {
+      font-size: 13px;
+      color: #334155;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* 平板横屏：保持和电脑类似布局 */
+    @media (max-width: 1180px) and (orientation: landscape) {
+      .cameraBox {
+        right: 5.5vw;
+        top: 20vh;
+        width: 24vw;
+        height: 22vh;
+      }
+      .resultBox {
+        right: 4vw;
+        top: 57vh;
+        width: 28vw;
+        height: 25vh;
+        font-size: 3.2vw;
+      }
+      .control {
+        right: 2.5vw;
+        top: 86vh;
+        width: 32vw;
+      }
+    }
+
+    /* 手机/平板竖屏：右侧区域改到底部，避免遮挡主图 */
+    @media (orientation: portrait) {
+      body {
+        overflow: auto;
+        background: #dff4ff;
+      }
+      .stage {
+        width: 100vw;
+        min-height: 100vh;
+        height: auto;
+        overflow: visible;
+        padding-bottom: 22vh;
+      }
+      #bg {
+        position: relative;
+        display: block;
+        width: 100vw;
+        height: auto;
+        object-fit: contain;
+      }
+      .cameraBox {
+  position: fixed;
+  right: 4.5vw;
+  top: 15.5vh;
+  width: 27vw;
+  height: 18vw;
+  border-radius: 12px;
+  z-index: 10;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+        border-radius: 12px;
+        z-index: 10;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+      }
+      .resultBox {
+        position: fixed;
+        left: 4vw;
+        right: auto;
+        bottom: 9vh;
+        top: auto;
+        width: 92vw;
+        height: 7vh;
+        border-radius: 16px;
+        background: rgba(255,255,255,0.92);
+        font-size: 6vw;
+        z-index: 10;
+      }
+      .control {
+        position: fixed;
+        left: 4vw;
+        right: auto;
+        bottom: 1.5vh;
+        top: auto;
+        width: 92vw;
+        border-radius: 999px;
+        z-index: 10;
+      }
+      button {
+        padding: 9px 14px;
+        font-size: 14px;
+      }
+      .info {
+        font-size: 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <img id="bg" src="geo.png" alt="轨道题目" />
+
+    <div class="cameraBox">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+
+    <div id="resultBox" class="resultBox">请做手势</div>
+
+    <div class="control">
+      <button onclick="startGame()">开始</button>
+      <button onclick="stopCamera()">停止</button>
+      <div id="info" class="info">答对后自动切换题目</div>
+    </div>
+  </div>
+
+  <script src="./mediapipe/hands/hands.js"></script>
+  <script src="./mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="./mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script>
+    const questions = [
+      { img: "geo.png", name: "GEO", answer: "食指" },
+      { img: "igso.png", name: "IGSO", answer: "八字" },
+      { img: "meo.png", name: "MEO", answer: "拳头" }
+    ];
+
+    const bg = document.getElementById("bg");
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const resultBox = document.getElementById("resultBox");
+    const info = document.getElementById("info");
+    const cameraBox = document.querySelector(".cameraBox");
+    const controlBox = document.querySelector(".control");
+
+    const layout = {
+      // 手势识别框
+      camera: {
+        x: 0.695,
+        y: 0.205,
+        w: 0.235,
+        h: 0.22
+      },
+
+      // 识别结果框
+      result: {
+        x: 0.685,
+        y: 0.505,
+        w: 0.255,
+        h: 0.295
+      },
+
+      // 开始停止按钮区域
+      control: {
+        x: 0.665,
+        y: 0.865,
+        w: 0.31,
+        h: 0.06
+      }
+    };
+
+    let camera = null;
+    let currentQuestion = questions[0];
+    let answered = false;
+    let lastGesture = "未识别";
+    let stableCount = 0;
+    let stableGesture = "未识别";
+
+    function getBestChineseVoice() {
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find(v => v.lang === "zh-CN" && /xiaoxiao|yunxi|female|普通话|mandarin/i.test(v.name));
+      return preferred || voices.find(v => v.lang === "zh-CN") || voices.find(v => v.lang.startsWith("zh")) || null;
+    }
+
+    function playCorrectSound() {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      const audioCtx = new AudioContext();
+      const now = audioCtx.currentTime;
+
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.001, now + i * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.12 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.16);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + i * 0.12);
+        osc.stop(now + i * 0.12 + 0.18);
+      });
+    }
+
+    function speak(text, onEnd) {
+      if (!window.speechSynthesis) {
+        if (onEnd) onEnd();
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const msg = new SpeechSynthesisUtterance(text);
+      const voice = getBestChineseVoice();
+      if (voice) msg.voice = voice;
+      msg.lang = "zh-CN";
+      msg.rate = 0.9;
+      msg.pitch = 1.15;
+      msg.volume = 1.0;
+      msg.onend = () => {
+        if (onEnd) onEnd();
+      };
+      msg.onerror = () => {
+        if (onEnd) onEnd();
+      };
+      window.speechSynthesis.speak(msg);
+    }
+
+    if (window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = getBestChineseVoice;
+    }
+
+    function distance(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function angle(a, b, c) {
+      const abx = a.x - b.x;
+      const aby = a.y - b.y;
+      const cbx = c.x - b.x;
+      const cby = c.y - b.y;
+      const dot = abx * cbx + aby * cby;
+      const len1 = Math.hypot(abx, aby);
+      const len2 = Math.hypot(cbx, cby);
+      return Math.acos(dot / (len1 * len2 + 1e-6)) * 180 / Math.PI;
+    }
+
+    function palmSize(lm) {
+      return distance(lm[0], lm[9]) + 1e-6;
+    }
+
+    function fingerExtended(lm, mcp, pip, dip, tip) {
+      const s = palmSize(lm);
+      const straight1 = angle(lm[mcp], lm[pip], lm[dip]) > 145;
+      const straight2 = angle(lm[pip], lm[dip], lm[tip]) > 145;
+      const far = distance(lm[0], lm[tip]) / s > 1.12;
+      return straight1 && straight2 && far;
+    }
+
+    function thumbExtended(lm) {
+      const s = palmSize(lm);
+      const straight = angle(lm[2], lm[3], lm[4]) > 130;
+      const farFromIndexBase = distance(lm[4], lm[5]) / s > 0.62;
+      const farFromPalm = distance(lm[4], lm[9]) / s > 0.65;
+      return straight && farFromIndexBase && farFromPalm;
+    }
+
+    function isFist(lm) {
+      const s = palmSize(lm);
+      const indexClosed = distance(lm[8], lm[9]) / s < 0.90;
+      const middleClosed = distance(lm[12], lm[9]) / s < 0.85;
+      const ringClosed = distance(lm[16], lm[9]) / s < 0.85;
+      const pinkyClosed = distance(lm[20], lm[9]) / s < 0.85;
+      return indexClosed && middleClosed && ringClosed && pinkyClosed;
+    }
+
+    function stabilizeGesture(current) {
+      if (current === lastGesture) {
+        stableCount++;
+      } else {
+        lastGesture = current;
+        stableCount = 1;
+      }
+      if (stableCount >= 3) stableGesture = current;
+      return stableGesture;
+    }
+
+    function recognizeGesture(lm) {
+      const thumb = thumbExtended(lm);
+      const index = fingerExtended(lm, 5, 6, 7, 8);
+      const middle = fingerExtended(lm, 9, 10, 11, 12);
+      const ring = fingerExtended(lm, 13, 14, 15, 16);
+      const pinky = fingerExtended(lm, 17, 18, 19, 20);
+
+      let gesture = "未识别";
+
+      if (thumb && index && !middle && !ring && !pinky) {
+        gesture = "八字";
+      } else if (!thumb && index && !middle && !ring && !pinky) {
+        gesture = "食指";
+      } else if (isFist(lm)) {
+        gesture = "拳头";
+      }
+
+      return stabilizeGesture(gesture);
+    }
+
+    function checkAnswer(gesture) {
+      if (answered) return;
+
+      if (gesture === "未识别") {
+        resultBox.textContent = "请做手势";
+        resultBox.style.color = "#2563eb";
+        return;
+      }
+
+      if (gesture === currentQuestion.answer) {
+        answered = true;
+        resultBox.textContent = "答案正确";
+        resultBox.style.color = "#16a34a";
+        playCorrectSound();
+        speak("正确", () => {
+          setTimeout(() => {
+            randomQuestion();
+          }, 100);
+        });
+      } else {
+        resultBox.textContent = "当前识别：" + gesture;
+        resultBox.style.color = "#ef4444";
+      }
+    }
+
+    function randomQuestion() {
+      answered = false;
+      stableCount = 0;
+      stableGesture = "未识别";
+      lastGesture = "未识别";
+
+      const index = Math.floor(Math.random() * questions.length);
+      currentQuestion = questions[index];
+      bg.src = currentQuestion.img;
+      updateLayout();
+      resultBox.textContent = "请做手势";
+      resultBox.style.color = "#2563eb";
+      info.textContent = "当前题目：" + currentQuestion.name + "，请做：" + currentQuestion.answer;
+      speak("请做手势");
+    }
+
+    const hands = new Hands({
+      locateFile: file => `./mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.7
+    });
+
+    hands.onResults(results => {
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const lm = results.multiHandLandmarks[0];
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: "#22c55e", lineWidth: 3 });
+        drawLandmarks(ctx, lm, { color: "#ffffff", lineWidth: 2, radius: 3 });
+        checkAnswer(recognizeGesture(lm));
+      } else {
+        checkAnswer("未识别");
+      }
+    });
+
+    async function startGame() {
+      try {
+        resultBox.textContent = "摄像头启动中";
+        resultBox.style.color = "#2563eb";
+
+        if (!camera) {
+          camera = new Camera(video, {
+            onFrame: async () => {
+              await hands.send({ image: video });
+            },
+            width: 640,
+            height: 480
+          });
+          await camera.start();
+        }
+
+          randomQuestion();
+     
+      } catch (err) {
+        console.error(err);
+        resultBox.textContent = "摄像头启动失败";
+        resultBox.style.color = "#ef4444";
+        info.textContent = "请检查摄像头权限，建议用 Chrome 或 Edge 打开";
+      }
+    }
+
+    function stopCamera() {
+      if (video.srcObject) {
+        video.srcObject.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+      }
+      camera = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      resultBox.textContent = "已停止";
+      resultBox.style.color = "#64748b";
+      info.textContent = "已停止";
+    }
+
+
+    function updateLayout() {
+      // 竖屏时使用 CSS 底部布局，不强制套入背景图比例
+      if (window.matchMedia("(orientation: portrait)").matches) return;
+
+      const rect = bg.getBoundingClientRect();
+
+      // IGSO 和 MEO 背景下，摄像机窗口略微右移
+      const cameraX =
+        (currentQuestion.name === "IGSO" || currentQuestion.name === "MEO")
+          ? layout.camera.x + 0.018
+          : layout.camera.x;
+
+      cameraBox.style.right = "auto";
+      cameraBox.style.bottom = "auto";
+      cameraBox.style.left = rect.left + rect.width * cameraX + "px";
+      cameraBox.style.top = rect.top + rect.height * layout.camera.y + "px";
+      cameraBox.style.width = rect.width * layout.camera.w + "px";
+      cameraBox.style.height = rect.height * layout.camera.h + "px";
+
+      resultBox.style.right = "auto";
+      resultBox.style.bottom = "auto";
+      resultBox.style.left = rect.left + rect.width * layout.result.x + "px";
+      resultBox.style.top = rect.top + rect.height * layout.result.y + "px";
+      resultBox.style.width = rect.width * layout.result.w + "px";
+      resultBox.style.height = rect.height * layout.result.h + "px";
+
+      controlBox.style.right = "auto";
+      controlBox.style.bottom = "auto";
+      controlBox.style.left = rect.left + rect.width * layout.control.x + "px";
+      controlBox.style.top = rect.top + rect.height * layout.control.y + "px";
+      controlBox.style.width = rect.width * layout.control.w + "px";
+      controlBox.style.height = rect.height * layout.control.h + "px";
+    }
+
+    window.addEventListener("resize", updateLayout);
+    bg.addEventListener("load", updateLayout);
+    setTimeout(updateLayout, 200);
+
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(console.warn);
+      });
+    }
+
+  </script>
+</body>
+</html>
